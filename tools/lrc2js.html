@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LRC → lyrics.js 转换器</title>
+<!--
+  ==================================================================
+  为什么要有这个小工具
+  ------------------------------------------------------------------
+  主页面双击打开时是 file:// 协议，浏览器禁止 fetch 读本地 .lrc
+  （origin 是 null，CORS 直接拦），所以歌词必须预解析成 js 再 <script> 加载。
+
+  这个页面就是"预解析"那一步：拖一个 .lrc 进来，吐出 js/lyrics.js。
+  单文件、零依赖、不联网 —— 双击本文件即可用，不上传任何数据。
+
+  生成的格式和仓库里 js/lyrics.js 完全一致：
+    window.LYRIC_TRACK = { title, artist, lines: [[秒, "词"], ...] }
+  ==================================================================
+-->
+<style>
+  :root{
+    --bg:#040c08; --panel:#08170f; --line:rgba(120,255,185,.16);
+    --txt:#d9ffe9; --dim:rgba(180,255,216,.55); --acc:#7dffb8;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;padding:32px 20px 56px;background:
+      radial-gradient(900px 520px at 50% -10%,rgba(30,120,80,.28),transparent 70%),var(--bg);
+    color:var(--txt);font:14px/1.7 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    min-height:100vh}
+  .wrap{max-width:820px;margin:0 auto}
+  h1{font-size:19px;letter-spacing:.06em;margin:0 0 6px;font-weight:600}
+  .sub{color:var(--dim);font-size:12.5px;margin:0 0 26px}
+  .drop{border:1px dashed var(--line);border-radius:14px;padding:34px 20px;text-align:center;
+    background:rgba(8,32,21,.42);transition:.25s ease;cursor:pointer;display:block}
+  .drop:hover,.drop.hot{border-color:rgba(140,255,200,.55);background:rgba(14,52,34,.6);
+    box-shadow:0 0 34px rgba(70,220,150,.12) inset}
+  .drop b{color:var(--acc);font-weight:600}
+  .drop small{display:block;color:var(--dim);margin-top:8px;font-size:12px}
+  #file{display:none}
+  .row{display:flex;gap:10px;align-items:center;margin-top:18px;flex-wrap:wrap}
+  button{appearance:none;border:1px solid var(--line);background:rgba(10,40,26,.75);color:var(--acc);
+    padding:9px 18px;border-radius:10px;font-size:13px;letter-spacing:.04em;cursor:pointer;
+    transition:.22s ease;font-family:inherit}
+  button:hover:not(:disabled){border-color:rgba(140,255,200,.55);background:rgba(20,72,46,.85)}
+  button:disabled{opacity:.35;cursor:default}
+  .meta{color:var(--dim);font-size:12.5px;margin-left:auto;font-variant-numeric:tabular-nums}
+  .field{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--dim)}
+  .field input{appearance:none;border:1px solid var(--line);background:rgba(4,16,10,.85);color:var(--txt);
+    padding:8px 12px;border-radius:9px;font:13px/1.4 inherit;width:200px;outline:none;transition:.2s ease}
+  .field input:focus{border-color:rgba(140,255,200,.5);box-shadow:0 0 0 3px rgba(90,255,170,.08)}
+  .field input::placeholder{color:rgba(160,220,190,.3)}
+  .card{margin-top:22px;border:1px solid var(--line);border-radius:14px;
+    background:rgba(6,24,16,.7);overflow:hidden}
+  .card h2{font-size:11.5px;letter-spacing:.2em;color:var(--dim);font-weight:500;
+    margin:0;padding:11px 16px;border-bottom:1px solid var(--line);text-transform:uppercase}
+  pre{margin:0;padding:14px 16px;overflow:auto;max-height:300px;
+    font:12.5px/1.85 ui-monospace,Consolas,"Courier New",monospace;color:#bfeed6;white-space:pre}
+  .err{color:#ff9a9a}
+  .hint{margin-top:26px;color:var(--dim);font-size:12px;line-height:2;border-left:2px solid var(--line);
+    padding-left:14px}
+  .hint code{background:rgba(120,255,185,.1);padding:1px 6px;border-radius:4px;color:#a8ffd0;
+    font-family:ui-monospace,Consolas,monospace}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>LRC → <code style="font-family:inherit">js/lyrics.js</code></h1>
+  <p class="sub">把 .lrc 歌词拖进来，生成页面能直接读的歌词时间轴。全部在本地完成，不联网、不上传。</p>
+
+  <label class="drop" id="drop">
+    <b>把 .lrc 文件拖到这里</b>，或点击选择
+    <small>网易云 / QQ 音乐 / 千千静听导出的都行；GBK 编码会自动识别</small>
+    <input type="file" id="file" accept=".lrc,.txt,text/plain">
+  </label>
+
+  <div class="row">
+    <label class="field">
+      <span>曲名</span>
+      <input id="titleInput" type="text" placeholder="解析后自动填入，可改" spellcheck="false">
+    </label>
+    <button id="btnSave" disabled>下载 lyrics.js</button>
+    <button id="btnCopy" disabled>复制内容</button>
+    <span class="meta" id="meta"></span>
+  </div>
+
+  <div class="card">
+    <h2>预览</h2>
+    <pre id="out">还没有文件 —— 先拖一个 .lrc 进来。</pre>
+  </div>
+
+  <div class="hint">
+    下载后放到项目的 <code>js/</code> 文件夹里覆盖同名文件，刷新页面就有歌词了。<br>
+    歌词文件本身有版权，<code>.gitignore</code> 已经把 <code>js/lyrics.js</code> 排除，
+    不会被提交到仓库。
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  const dropEl = document.getElementById('drop');
+  const fileEl = document.getElementById('file');
+  const outEl  = document.getElementById('out');
+  const metaEl = document.getElementById('meta');
+  const btnSave = document.getElementById('btnSave');
+  const btnCopy = document.getElementById('btnCopy');
+  const titleInput = document.getElementById('titleInput');
+
+  let result = null;     // { text, count }
+  let lastParse = null;  // { artist, items } —— 改曲名时用它重新拼文本
+
+  /* ---------- 1. 读文件：先当 UTF-8，失败再当 GBK ----------
+     TextDecoder('utf-8', {fatal:true}) 遇到非法字节会抛错，
+     这就是最可靠的编码探测：不用猜 BOM，也不依赖 chardet。 */
+  function decode(buf){
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(buf);
+    } catch (e) {
+      try { return new TextDecoder('gbk').decode(buf); }
+      catch (e2){ return new TextDecoder('utf-8').decode(buf); }
+    }
+  }
+
+  /* ---------- 2. 解析 ----------
+     · 一个时间行可能带多个时间戳：[00:12.00][00:45.30]同一句词
+     · [ti:] [ar:] [al:] 这类是元数据，不是歌词
+     · 开头两行 {…} 是网易云的 JSON（含封面 base64），必须丢掉
+     · "合：" "某某：" 这种纯人称标注行没有唱词，也丢掉 */
+  const TIME = /\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;
+
+  function parse(raw){
+    let title = '', artist = '';
+    const items = [];
+
+    for (let line of raw.split(/\r?\n/)){
+      line = line.trim();
+      if (!line) continue;
+      if (line.charAt(0) === '{') continue;             // 网易云 JSON 元数据
+
+      /* 元数据标签整行匹配（[ti:xxx][ar:xxx] 可能在同一行） */
+      const metaAll = line.match(/^(\[[a-zA-Z]+:[^\]]*\]\s*)+$/);
+      if (metaAll){
+        const ti = line.match(/\[ti:([^\]]*)\]/i);
+        const ar = line.match(/\[ar:([^\]]*)\]/i);
+        if (ti && !title)  title  = ti[1].trim();
+        if (ar && !artist) artist = ar[1].trim();
+        continue;
+      }
+
+      /* 取出这一行开头的所有时间戳 */
+      TIME.lastIndex = 0;
+      const stamps = [];
+      let m, end = 0;
+      while ((m = TIME.exec(line)) !== null){
+        if (m.index !== end) break;                     // 时间戳必须是行首连续的一段
+        const frac = m[3] || '0';
+        const fracSec = parseInt(frac, 10) / (frac.length === 3 ? 1000 : 100);
+        stamps.push(parseInt(m[1], 10) * 60 + parseInt(m[2], 10) + fracSec);
+        end = TIME.lastIndex;
+      }
+      if (!stamps.length) continue;
+
+      const body = line.slice(end).trim();
+      if (!body) continue;
+      /* 纯演唱者标注：2~12 个字 + 中文/英文冒号，后面什么都没有 */
+      if (/^[\u4e00-\u9fa5A-Za-z0-9()（）\s]{1,14}[：:]$/.test(body)) continue;
+
+      for (const t of stamps) items.push([t, body]);
+    }
+
+    items.sort(function (a, b){ return a[0] - b[0]; });
+
+    /* 同一句在同一时刻重复出现（多版本 lrc 常见），去掉 */
+    const dedup = [];
+    for (const it of items){
+      const last = dedup[dedup.length - 1];
+      if (last && Math.abs(last[0] - it[0]) < 0.05 && last[1] === it[1]) continue;
+      dedup.push(it);
+    }
+    return { title, artist, items: dedup };
+  }
+
+  /* ---------- 3. 生成 js 文本 ---------- */
+  function build(title, artist, items){
+    const lines = items.map(function (it){
+      return '    [' + it[0].toFixed(3) + ', ' + JSON.stringify(it[1]) + ']';
+    }).join(',\n');
+
+    return '/* ==================================================================\n' +
+      '   ' + (title || '歌词') + ' · 歌词时间轴\n' +
+      '   ------------------------------------------------------------------\n' +
+      '   由 tools/lrc2js.html 从 .lrc 预解析生成。\n' +
+      '   为什么不运行时读 .lrc —— 双击打开时页面是 file:// 协议，\n' +
+      '   fetch() 读本地文件会被 CORS 拦死，只有 <script> 能穿过这堵墙。\n' +
+      '   格式：[起始秒, "这一行歌词"]，按时间升序。\n' +
+      '   注意：本文件含歌词内容，已在 .gitignore 中排除，不要提交到仓库。\n' +
+      '   ================================================================== */\n' +
+      'window.LYRIC_TRACK = {\n' +
+      '  title:  ' + JSON.stringify(title || '背景音乐') + ',\n' +
+      '  artist: ' + JSON.stringify(artist || '') + ',\n' +
+      '  lines: [\n' + lines + '\n  ]\n' +
+      '};\n';
+  }
+
+  /* ---------- 4. 交互 ---------- */
+  function handleFile(f){
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = function (){
+      let raw;
+      try {
+        raw = decode(new Uint8Array(reader.result));
+      } catch (e){
+        outEl.innerHTML = '<span class="err">读取失败：' + e.message + '</span>';
+        return;
+      }
+
+      const p = parse(raw);
+      if (!p.items.length){
+        outEl.innerHTML = '<span class="err">没解析出任何歌词行。\n' +
+          '检查一下文件是不是标准 LRC（每行以 [mm:ss.xx] 开头）。</span>';
+        metaEl.textContent = '';
+        btnSave.disabled = btnCopy.disabled = true;
+        return;
+      }
+
+      const title = p.title || f.name.replace(/\.(lrc|txt)$/i, '');
+      const text = build(title, p.artist, p.items);
+      result = { text: text, count: p.items.length };
+      lastParse = { artist: p.artist, items: p.items };
+      titleInput.value = title;          // 没 [ti:] 标签时用文件名兜底，允许手改
+
+      const first = p.items[0], last = p.items[p.items.length - 1];
+      const fmt = function (s){
+        const m = Math.floor(s / 60), r = Math.floor(s % 60);
+        return m + ':' + (r < 10 ? '0' : '') + r;
+      };
+      metaEl.textContent = p.items.length + ' 行 · ' +
+        fmt(first[0]) + ' → ' + fmt(last[0]) + ' · ' + (title || '未命名');
+
+      const head = p.items.slice(0, 8).map(function (it){
+        return '[' + it[0].toFixed(2) + '] ' + it[1];
+      }).join('\n');
+      outEl.textContent = head + (p.items.length > 8 ? '\n…（共 ' + p.items.length + ' 行）' : '');
+
+      btnSave.disabled = btnCopy.disabled = false;
+    };
+    reader.readAsArrayBuffer(f);
+  }
+
+  dropEl.addEventListener('click', function (){ fileEl.click(); });
+  fileEl.addEventListener('change', function (){ handleFile(fileEl.files[0]); });
+
+  /* 改曲名：只重拼文本，不重新解析文件（解析结果缓存在 lastParse 里） */
+  titleInput.addEventListener('input', function (){
+    if (!lastParse) return;
+    const t = titleInput.value.trim() || '背景音乐';
+    result = { text: build(t, lastParse.artist, lastParse.items), count: lastParse.items.length };
+  });
+
+  ['dragenter', 'dragover'].forEach(function (t){
+    dropEl.addEventListener(t, function (e){ e.preventDefault(); dropEl.classList.add('hot'); });
+  });
+  ['dragleave', 'drop'].forEach(function (t){
+    dropEl.addEventListener(t, function (e){ e.preventDefault(); dropEl.classList.remove('hot'); });
+  });
+  dropEl.addEventListener('drop', function (e){
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    handleFile(f);
+  });
+  /* 整页都接受拖放，免得必须精准对准虚线框 */
+  window.addEventListener('dragover', function (e){ e.preventDefault(); });
+  window.addEventListener('drop', function (e){
+    e.preventDefault();
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) handleFile(f);
+  });
+
+  btnSave.addEventListener('click', function (){
+    if (!result) return;
+    const blob = new Blob([result.text], { type: 'text/javascript;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'lyrics.js';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function (){ URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+  });
+
+  btnCopy.addEventListener('click', function (){
+    if (!result) return;
+    const done = function (){ btnCopy.textContent = '已复制'; setTimeout(function (){ btnCopy.textContent = '复制内容'; }, 1400); };
+    if (navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(result.text).then(done, function (){});
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = result.text;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); done(); } catch (e){}
+      ta.remove();
+    }
+  });
+})();
+</script>
+</body>
+</html>

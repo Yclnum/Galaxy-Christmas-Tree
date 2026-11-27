@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-page-node-id="g2iIjTmc6Y3WGzxU9YDMOY">
+<head data-page-node-id="y1WR6LdEGvOzJr0eASc2WN">
+<meta charset="utf-8" data-page-node-id="x2sVX4ITMnifBk2jTcS4qB" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" data-page-node-id="uccx8XHDO8G8mdyJe4dUgz" />
+<meta name="theme-color" content="#020a06" data-page-node-id="iLkMlc1WICmEtHmCvZYJ9s" />
+<title>绿色粒子圣诞树 · 可变形银河</title>
+<style>
+  :root{
+    --ink:#d9ffe9;
+    --dim:rgba(150,232,190,.55);
+    --line:rgba(110,255,180,.22);
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%;margin:0;background:#000;overflow:hidden;
+    font-family:"PingFang SC","Microsoft YaHei",system-ui,-apple-system,sans-serif;
+    color:var(--ink);user-select:none}
+  #app{position:fixed;inset:0}
+
+  /* ---------- 背景：中心一团墨绿光雾，四周压到纯黑 ----------
+     纯黑底 + 加色混合的粒子 = 光点是"发光"的，而不是"贴上去的白点"。
+     中心这层暗绿让树有"被照亮"的环境，不至于像贴在黑纸上。 */
+  #bg{position:absolute;inset:0;z-index:0;
+    background:
+      radial-gradient(1100px 760px at 50% 44%, rgba(14,84,52,.20), rgba(8,40,25,.10) 48%, rgba(0,0,0,0) 76%),
+      radial-gradient(720px 420px at 50% 90%, rgba(18,110,64,.10), rgba(0,0,0,0) 74%),
+      radial-gradient(1600px 1200px at 50% 48%, #03100b 0%, #010604 62%, #000000 100%)}
+
+  canvas#scene{position:absolute;inset:0;width:100%;height:100%;display:block;z-index:1}
+
+  /* 四角压暗，把视线收到中间的树上 */
+  #vignette{position:absolute;inset:0;z-index:2;pointer-events:none;
+    background:radial-gradient(122% 92% at 50% 46%, rgba(0,0,0,0) 40%, rgba(0,0,0,.48) 80%, rgba(0,0,0,.80) 100%)}
+
+  /* ---------- 左上角提示：几秒后自动变淡，不挡画面 ---------- */
+  .hud{position:absolute;z-index:5;top:24px;left:28px;pointer-events:none;
+    transition:opacity 1.6s ease}
+  .hud.dim{opacity:.18}
+  .brand{font-size:12px;letter-spacing:.34em;color:rgba(180,255,216,.62);font-weight:600}
+  .tips{margin-top:9px;font-size:11.5px;letter-spacing:.06em;color:rgba(150,225,190,.44);line-height:1.9}
+  .tips b{color:rgba(205,255,230,.82);font-weight:600}
+
+  /* ---------- 底部模式切换：树 / 银河 / 照片 / 手势 ---------- */
+  .dock{position:absolute;z-index:8;left:50%;bottom:70px;transform:translateX(-50%);
+    display:flex;align-items:center;gap:6px;padding:7px;
+    border-radius:999px;border:1px solid var(--line);
+    background:rgba(6,26,17,.62);backdrop-filter:blur(14px) saturate(1.2);
+    box-shadow:0 10px 40px rgba(0,0,0,.55)}
+  .dock button{appearance:none;border:0;cursor:pointer;background:transparent;color:rgba(178,244,210,.66);
+    font-size:12.5px;letter-spacing:.10em;padding:9px 17px;border-radius:999px;
+    font-family:inherit;transition:.28s ease;white-space:nowrap}
+  .dock button:hover{color:#daffec;background:rgba(90,255,170,.10)}
+  .dock button.on{color:#04120b;background:linear-gradient(180deg,#9dffc6,#4fe08e);
+    box-shadow:0 0 22px rgba(90,255,170,.35);font-weight:600}
+  .dock .sep{width:1px;height:18px;background:var(--line);margin:0 3px}
+  .dock button.ghost{color:rgba(150,225,190,.5)}
+  .dock button.ghost.active{color:#04120b;background:linear-gradient(180deg,#bfe9ff,#68c8ff)}
+
+  /* ---------- 界面隐藏（沉浸模式） ----------
+     看效果时底部按钮条会挡视线：点「隐藏」或按 H，工具条 / 图例 / 左上提示
+     一起淡出。底部留一根极细的小把手，鼠标移到画面最下方才显形，点它或按 H 唤回。 */
+  .dock,.legend{transition:opacity .45s ease,transform .45s ease}
+  body.ui-hidden .dock{opacity:0;transform:translateX(-50%) translateY(18px);pointer-events:none}
+  body.ui-hidden .legend{opacity:0!important;transform:translateY(10px)}
+  body.ui-hidden .hud{opacity:0!important}
+  /* 歌词和播放条也跟着一起收：沉浸看画面时不想要任何文字和控件 */
+  body.ui-hidden .lyrics{opacity:0}
+  body.ui-hidden .player{opacity:0;pointer-events:none}
+  /* 把手本身只有 4px 高的细线，但外层容器留 64x16 的点击热区，
+     否则这么细的一条鼠标根本点不中。 */
+  #dockPeek{position:fixed;z-index:9;left:50%;bottom:2px;width:64px;height:16px;
+    transform:translateX(-50%);cursor:pointer;display:flex;align-items:center;justify-content:center;
+    opacity:0;pointer-events:none;transition:opacity .35s ease}
+  #dockPeek::after{content:"";width:44px;height:4px;border-radius:999px;
+    background:rgba(140,255,200,.22);transition:background .3s ease}
+  body.ui-hidden #dockPeek{opacity:1;pointer-events:auto}
+  body.ui-hidden #dockPeek:hover::after{background:rgba(140,255,200,.62)}
+
+  /* ---------- 摄像头预览 ---------- */
+  .campanel{position:absolute;z-index:9;right:24px;bottom:96px;width:184px;
+    border-radius:14px;overflow:hidden;border:1px solid rgba(120,255,190,.28);
+    background:#04120c;box-shadow:0 14px 40px rgba(0,0,0,.6);
+    opacity:0;transform:translateY(10px) scale(.96);pointer-events:none;
+    transition:.45s cubic-bezier(.2,.8,.2,1)}
+  .campanel.on{opacity:1;transform:none;pointer-events:auto}
+  .campanel video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;
+    transform:scaleX(-1);opacity:.42}
+  .campanel canvas{position:relative;width:100%;height:138px;display:block}
+  .campanel .lbl{padding:7px 10px;font-size:10.5px;letter-spacing:.08em;
+    color:rgba(180,255,216,.78);background:rgba(3,14,9,.9)}
+  .campanel .badge{position:absolute;top:8px;left:8px;font-size:9px;letter-spacing:.18em;
+    color:#04120b;background:#4fe08e;border-radius:4px;padding:2px 6px;font-weight:700}
+
+  /* ---------- 手势图例 ---------- */
+  .legend{position:absolute;z-index:7;left:28px;bottom:78px;font-size:11px;line-height:2.1;
+    color:rgba(160,235,196,.5);letter-spacing:.04em;
+    opacity:0;transform:translateY(8px);transition:.5s ease;pointer-events:none}
+  .legend.on{opacity:1;transform:none}
+  .legend b{color:rgba(215,255,232,.88);font-weight:600}
+
+  /* ---------- 左侧竖排歌词 ----------
+     贴在画面左侧那条空带里，垂直居中；当前行高亮，上下用 mask 渐隐，
+     滚动靠 inner 的 transform —— 只有一层在动，不会触发重排。 */
+  .lyrics{position:fixed;z-index:6;left:26px;top:50%;transform:translateY(-50%);
+    width:224px;max-height:60vh;overflow:hidden;pointer-events:none;
+    -webkit-mask-image:linear-gradient(to bottom,rgba(0,0,0,0) 0%,#000 16%,#000 84%,rgba(0,0,0,0) 100%);
+    mask-image:linear-gradient(to bottom,rgba(0,0,0,0) 0%,#000 16%,#000 84%,rgba(0,0,0,0) 100%);
+    transition:opacity .45s ease}
+  /* position:relative 是滚动算法的前提：applyScroll() 用 el.offsetTop
+     算行相对 inner 的位置，没有它 offsetTop 会相对外层 fixed 容器。 */
+  .lyrics-inner{position:relative;transition:transform .55s cubic-bezier(.22,.61,.36,1);will-change:transform}
+  .ly{font-size:14.5px;line-height:1.5;padding:5px 0;letter-spacing:.04em;
+    color:rgba(150,225,190,.30);transition:color .35s ease,font-weight .35s ease;
+    text-shadow:0 0 14px rgba(0,0,0,.75)}
+  .ly.done{color:rgba(150,225,190,.15)}
+  .ly.cur{color:#dcffec;font-weight:600;text-shadow:0 0 20px rgba(80,255,170,.55),0 0 6px rgba(0,0,0,.8)}
+
+  /* ---------- 底部播放条（贴底通栏） ----------
+     dock 让到它上面去了，两者不重叠；
+     进度条的 fill 用 scaleX 而不是改 width，避免每帧重排。 */
+  .player{position:fixed;z-index:10;left:0;right:0;bottom:0;height:54px;
+    display:flex;align-items:center;gap:12px;padding:0 22px;
+    background:linear-gradient(to top,rgba(1,8,5,.88),rgba(1,8,5,.45) 62%,rgba(0,0,0,0));
+    transition:opacity .45s ease}
+  .pl-title{font-size:11px;letter-spacing:.14em;color:rgba(180,255,216,.55);
+    max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 0 auto}
+  .pl-btn{appearance:none;flex:0 0 auto;width:30px;height:30px;border-radius:50%;
+    border:1px solid rgba(110,255,180,.26);background:rgba(8,32,21,.55);
+    color:#9dffc6;display:flex;align-items:center;justify-content:center;
+    cursor:pointer;transition:.25s ease;padding:0}
+  .pl-btn:hover{border-color:rgba(140,255,200,.6);background:rgba(20,70,45,.8);
+    box-shadow:0 0 18px rgba(90,255,170,.28)}
+  .pl-btn:active{transform:scale(.94)}
+  .pl-bar{position:relative;flex:1 1 auto;height:18px;display:flex;align-items:center;cursor:pointer}
+  .pl-bar::before{content:"";position:absolute;left:0;right:0;height:3px;border-radius:999px;
+    background:rgba(120,255,185,.22);transition:height .2s ease}
+  .pl-bar:hover::before{height:5px}
+  .pl-fill{position:absolute;left:0;top:50%;margin-top:-1.5px;width:100%;height:3px;border-radius:999px;
+    background:linear-gradient(90deg,#3fd484,#9dffc6);transform:scaleX(0);transform-origin:left;
+    transition:height .2s ease,margin .2s ease}
+  .pl-bar:hover .pl-fill{height:5px;margin-top:-2.5px}
+  .pl-knob{position:absolute;left:0;top:50%;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;
+    background:#d6ffe8;box-shadow:0 0 14px rgba(90,255,170,.75);opacity:0;transition:opacity .2s ease}
+  .pl-bar:hover .pl-knob{opacity:1}
+  .pl-time{flex:0 0 auto;font-size:10.5px;letter-spacing:.06em;color:rgba(160,230,195,.5);
+    font-variant-numeric:tabular-nums;min-width:32px;text-align:center}
+  /* 没有音频文件时的"静默态"：只留一行说明文字，进度条和播放键由 JS 隐藏。
+     这是给别人克隆仓库看的 —— 一眼知道"音乐要自己放"，而不是以为页面坏了。 */
+  body.no-song .pl-title{max-width:none;color:rgba(180,255,216,.42);letter-spacing:.06em}
+
+  /* ---------- 提示条 ---------- */
+  .toast{position:absolute;z-index:30;left:50%;bottom:142px;transform:translate(-50%,14px);
+    padding:9px 20px;border-radius:999px;font-size:12px;letter-spacing:.08em;
+    color:#d9ffe9;background:rgba(8,32,21,.92);border:1px solid var(--line);
+    opacity:0;pointer-events:none;transition:.4s ease;white-space:nowrap}
+  .toast.on{opacity:1;transform:translate(-50%,0)}
+
+  /* ---------- 加载层 ---------- */
+  .loader{position:absolute;z-index:20;inset:0;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:18px;background:#020806;
+    transition:opacity .9s ease,visibility .9s}
+  .loader.hide{opacity:0;visibility:hidden}
+  .loader span{width:32px;height:32px;border-radius:50%;
+    border:2px solid rgba(60,200,130,.16);border-top-color:rgba(130,255,190,.95);
+    animation:spin 1s linear infinite}
+  .loader p{font-size:12.5px;letter-spacing:.22em;color:rgba(150,225,190,.72);margin:0;
+    text-align:center;line-height:2}
+  .loader code{color:#8dffc0;font-size:12px;letter-spacing:0}
+  @keyframes spin{to{transform:rotate(360deg)}}
+
+  @media (max-width:720px){
+    .hud{top:18px;left:16px}
+    .brand{font-size:11px;letter-spacing:.28em}
+    .tips{font-size:10.5px}
+    .dock{bottom:60px;gap:2px;padding:5px}
+    .dock button{font-size:11.5px;padding:8px 11px;letter-spacing:.04em}
+    .campanel{right:12px;bottom:76px;width:132px}
+    .campanel canvas{height:99px}
+    .legend{left:14px;bottom:104px;font-size:10px;line-height:1.9}
+    .toast{bottom:120px;font-size:11px;padding:8px 14px}
+    /* 手机上左侧那一列收窄、字号调小，别把树挤没了 */
+    .lyrics{left:12px;width:142px;max-height:46vh}
+    .ly{font-size:11.5px;line-height:1.45;padding:4px 0}
+    .player{height:44px;padding:0 12px;gap:9px}
+    .pl-title{display:none}
+    .pl-time{font-size:9.5px;min-width:28px}
+    .pl-btn{width:26px;height:26px}
+  }
+</style>
+</head>
+<body data-page-node-id="Jrj6rL4lssNeezseFMO8sa">
+<div id="app" data-page-node-id="lD7AL9BIIkk1LqnRVOEwV1">
+  <div id="bg" data-page-node-id="KyVHdqDK3F9irJJch4kJak"></div>
+  <canvas id="scene" data-page-node-id="phBq6DCEttXB20GD0irwPf"></canvas>
+  <div id="vignette" data-page-node-id="xOi5C0y2hbVyBEaWAeN7or"></div>
+
+  <header class="hud" id="hud" data-page-node-id="ehJ7irEbRmocD2ChxIy4h6">
+    <div class="brand" data-page-node-id="NdpKmylsNSsUg8H4lAjGwN">绿色粒子圣诞树</div>
+    <div class="tips" data-page-node-id="FTnQg6NHIihsBqZhWFtf38">
+      <b data-page-node-id="RZCASp1jEG7IpRZ8lenoUp">拖拽</b> 转视角 · <b data-page-node-id="gyHtgYF1i0kIs9GATUvNox">滚轮</b> 缩放 · <b data-page-node-id="ZA8i6x9ohlp4y8WUUQDaRN">双击</b> 爆散<br  data-page-node-id="BLeKqX9A29U34bXstzNdrH"/>
+      <b data-page-node-id="mPKGSrJYu6uaDAdFKbhg0N">G</b> 变银河 · <b data-page-node-id="DKREwklUiQAeS4JtkxRT95">T</b> 回圣诞树 · <b data-page-node-id="47WBNftmwsZIL2f7IOT1Mt">P</b> 照片 · <b>H</b> 隐藏界面
+    </div>
+  </header>
+
+  <!-- 模式切换：一次只显示一种形态，切换时粒子会飞过去重组 -->
+  <div class="dock" id="dock" data-page-node-id="rVxEOOEDcapFpKLV7Sh2Ia">
+    <button data-mode="tree" class="on" data-page-node-id="b8KvO0s8miTE64TBCKC3lo">圣诞树</button>
+    <button data-mode="galaxy" data-page-node-id="zIDNFDI6V1fJEpS85VKuEO">银河系</button>
+    <button data-mode="photo" data-page-node-id="5HJpaE2rSFFncaS2JHCGcs">照片</button>
+    <button id="btnNextPhoto" class="ghost" style="display:none">换一张</button>
+    <button id="btnBack" class="ghost" style="display:none">缩小</button>
+    <button id="btnRing" class="ghost" style="display:none">环绕</button>
+    <div class="sep" data-page-node-id="tUP8junneJ5cy71ZJv5P7t"></div>
+    <button id="btnGesture" class="ghost" data-page-node-id="wNPYJMnXHHqotd4XI0xn8V">开启手势</button>
+    <button id="btnDockHide" class="ghost" title="隐藏工具栏（H）">隐藏</button>
+  </div>
+
+  <!-- 工具栏隐藏后的唤回把手：不遮画面，鼠标靠近底部才显形 -->
+  <div id="dockPeek" title="显示工具栏（H）"></div>
+
+  <!-- 左侧竖排歌词：内容由 js/player.js 按 LRC 时间轴生成。
+       没有歌词文件时这一列会被 JS 整体隐藏，不会留一块空白 -->
+  <div class="lyrics" id="lyrics">
+    <div class="lyrics-inner" id="lyricsInner"></div>
+  </div>
+
+  <!-- 底部播放条：贴底通栏，点进度条可跳转。
+       标题默认是中性文字 —— 歌词时间轴（js/lyrics.js）存在时会被覆盖成真实曲名 -->
+  <div class="player" id="player">
+    <div class="pl-title" id="plTitle">背景音乐</div>
+    <button class="pl-btn" id="btnPlay" title="播放 / 暂停" aria-label="播放">
+      <svg id="icPlay" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+        <path d="M8 5.2v13.6L19.2 12z" fill="currentColor"/>
+      </svg>
+      <svg id="icPause" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" style="display:none">
+        <rect x="7" y="5" width="3.4" height="14" rx="1" fill="currentColor"/>
+        <rect x="13.6" y="5" width="3.4" height="14" rx="1" fill="currentColor"/>
+      </svg>
+    </button>
+    <div class="pl-time" id="plCur">0:00</div>
+    <div class="pl-bar" id="plBar">
+      <div class="pl-fill" id="plFill"></div>
+      <div class="pl-knob" id="plKnob"></div>
+    </div>
+    <div class="pl-time" id="plDur">0:00</div>
+  </div>
+
+  <!-- loop：这是个长期挂着的装饰场景，播完就静音会显得画面"死了"。
+       想要只放一遍，把 loop 删掉即可。
+       音频文件不在仓库里（版权原因）：想听歌就把自己的 mp3 命名为 song.mp3 放进 assets/，
+       没有这个文件时播放条会自动变成一行提示，不会报错、也不会挡住画面。 -->
+  <audio id="bgm" src="assets/song.mp3" preload="metadata" loop></audio>
+
+  <div class="campanel" id="camPanel" data-page-node-id="w6te897Q8d7JUO8WrgJYHr">
+    <video id="cam" playsinline muted data-page-node-id="vhyPsjHT4AhZLWXqESDDh6"></video>
+    <canvas id="camOverlay" width="184" height="138" data-page-node-id="1wFNrYIdagPtfMpP79GNvK"></canvas>
+    <div class="badge" data-page-node-id="I9aGUR77856H7RROVISxNQ">LIVE</div>
+    <div class="lbl" id="camLabel" data-page-node-id="04vOZ1lU01bgGaDXF39BXX">点击「开启手势」</div>
+  </div>
+
+  <div class="legend" id="legend" data-page-node-id="s2egWJF3ETCe4oAzbQ7cuC">
+    <b>左手</b> 张开 → 银河系 · 握拳 → 圣诞树<br/>
+    <b>左手</b> 左右移 → 转树 / 转银河 · 捏住 → 看照片（随机），松开 → 回环绕<br/>
+    <b>右手</b> 张开 → 粒子扩散 · 握拳 → 收回原样<br/>
+    <b>右手</b> 左右移 → 转照片
+  </div>
+
+  <div class="toast" id="toast" data-page-node-id="G9OlKnkoLKESosbPAQnzdt"></div>
+
+  <div class="loader" id="loader" data-page-node-id="3hQrzq4JtronTg3AVwHRXI">
+    <span data-page-node-id="BHGGgHixYzM74y3UBBHUP3"></span>
+    <p id="loaderTip" data-page-node-id="5oXOU3YMYlBpRlHIHpAgmE">正在生长粒子树…</p>
+  </div>
+
+  <input id="file" type="file" accept="image/*" multiple hidden data-page-node-id="Y0bu4CCorWepRiZ4YrUOBv" />
+
+  <!-- 自检输出（默认隐藏）：加 ?static=1 打开静态帧模式时可读 -->
+  <pre id="diag" style="display:none" data-page-node-id="8GPzrTh4krp0bdIgA6AuYe"></pre>
+</div>
+
+<!-- 看门狗：手机上没有控制台，脚本一报错就永远停在转圈画面。
+     这段必须在主脚本之前、且不依赖 three —— 它自己挂了就没人报错了。 -->
+<script>
+  window.__bootErr = '';
+  window.__logs = [];
+  (function () {
+    var ce = console.error, cw = console.warn;
+    console.error = function () { window.__logs.push('[E] ' + [].join.call(arguments, ' ')); ce.apply(console, arguments); };
+    console.warn  = function () { window.__logs.push('[W] ' + [].join.call(arguments, ' ')); cw.apply(console, arguments); };
+  })();
+  window.addEventListener('error', function (e) {
+    /* 资源加载失败（<script src> 404、图片 404）也会以捕获阶段冒到 window，
+       但它不是"运行时错误"。典型场景：克隆仓库后没有 js/lyrics.js，
+       这条 404 不该让整页在 8 秒后显示"加载失败"。
+       真正的运行时异常 e.target 是 window，没有 tagName。 */
+    if (e.target && e.target !== window && e.target.tagName) return;
+    if (!window.__bootErr) window.__bootErr = (e.message || '脚本加载失败');
+  }, true);
+  window.addEventListener('unhandledrejection', function (e) {
+    if (!window.__bootErr) window.__bootErr = 'Promise: ' + ((e.reason && e.reason.message) || e.reason);
+  });
+  setTimeout(function () {
+    var l = document.getElementById('loader');
+    if (!l || l.classList.contains('hide')) return;
+    var tip = document.getElementById('loaderTip');
+    if (!tip) return;
+    tip.style.color = '#ff9aae';
+    tip.style.letterSpacing = '.04em';
+    tip.textContent = window.__bootErr
+      ? '加载失败：' + window.__bootErr
+      : '加载超时：浏览器可能不支持 WebGL';
+  }, 8000);
+</script>
+
+<!-- 普通脚本（非 module）：file:// 直开也能加载，双击本文件即可看效果 -->
+<script src="vendor/three.iife.js"></script>
+<!-- 歌词时间轴：由 assets/song.lrc 预解析而来（file:// 下不能 fetch，只能走 script）。
+     这个文件不在仓库里（歌词也有版权），克隆下来没有它时控制台会出现一条 404 —— 属于正常现象，
+     播放器和场景都不受影响。想加歌词见 README「加自己的歌」一节。 -->
+<script src="js/lyrics.js"></script>
+<!-- 播放器：独立于 3D 场景，删掉这一行页面照样跑，只是没有音乐和歌词 -->
+<script src="js/player.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

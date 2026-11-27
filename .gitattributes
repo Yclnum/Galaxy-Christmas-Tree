@@ -1,0 +1,13 @@
+# 文本文件统一用 LF 存进仓库（Windows 上也一样），
+# 避免"整个文件都改了"的假 diff；.bat 例外，CMD 需要 CRLF。
+* text=auto eol=lf
+*.bat text eol=crlf
+
+# 明确声明二进制，防止 git 把它们当文本做换行转换而损坏
+*.wasm binary
+*.task binary
+*.mp3 binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
